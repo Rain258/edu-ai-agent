@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
-
+from fastapi.responses import StreamingResponse
 from backend.core.model_client import chat, ModelClientFactory, ModelRegistry
 
 # 创建FastAPI应用
@@ -120,9 +120,56 @@ async def chat_endpoint(request: ChatRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"模型调用失败: {str(e)}")
 
+# ============ SSE路由代码 ============
+class ChatStreamRequest(BaseModel):
+    """流式对话请求模型"""
+    model: str = "qwen"
+    message: str
+    system_prompt: Optional[str] = None
+
+
+@app.post("/chat/stream")
+async def chat_stream_endpoint(request: ChatStreamRequest):
+    """流式对话接口（SSE）"""
+    try:
+        if request.model not in ModelClientFactory.list_models():
+            raise HTTPException(
+                status_code=400,
+                detail=f"未知模型: {request.model}"
+            )
+        
+        client = ModelClientFactory.create(request.model)
+        
+        messages = []
+        if request.system_prompt:
+            messages.append({"role": "system", "content": request.system_prompt})
+        messages.append({"role": "user", "content": request.message})
+        
+        def generate():
+            """生成 SSE 流"""
+            try:
+                for chunk in client.chat(messages, stream=True):
+                    if chunk:
+                        yield f"data: {chunk}\n\n"
+                yield "data: [DONE]\n\n"
+            except Exception as e:
+                yield f"data: [ERROR] {str(e)}\n\n"
+        
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no"
+            }
+        )
+    
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 # ============ 启动入口 ============
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run("backend.main:app", host="0.0.0.0", port=8083, reload=True)
+    uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)

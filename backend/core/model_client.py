@@ -59,6 +59,9 @@ class QwenClient(BaseModelClient):
         """调用通义千问API"""
         headers = self._build_headers()
         body = self._build_request_body(messages, stream)
+
+        if stream:
+            return self._chat_stream(headers,body)
         
         response = requests.post(
             self.config.base_url,
@@ -77,7 +80,31 @@ class QwenClient(BaseModelClient):
             return data["output"]["text"]
         else:
             raise RuntimeError(f"Unexpected response format: {json.dumps(data, ensure_ascii=False)[:200]}")
-
+        
+    def _chat_stream(self,headers:dict,body:dict)->Iterator[str]:
+        response=requests.post(
+            self.config.base_url,
+            headers=headers,
+            json=body,
+            timeout=60,
+            stream=True
+        )
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if line:
+                line=line.decode("utf-8")
+                if line.startswith("data:"):
+                    data_str=line[5:].strip()
+                    if data_str=="[DONE]":
+                        break
+                    try:
+                        data=json.loads(data_str)
+                        if 'output' in data and 'choices' in data['output']:
+                            choice=data['output']['choices'][0]
+                            if 'message' in choice and 'content' in choice['message']:
+                                yield choice['message']['content']
+                    except json.JSONDecodeError:
+                        continue
 
 class DeepSeekClient(BaseModelClient):
     """DeepSeek客户端(OpenAI兼容格式)"""
@@ -157,7 +184,10 @@ class ZhipuClient(BaseModelClient):
         """调用智谱AI API"""
         headers = self._build_headers()
         body = self._build_request_body(messages, stream)
-        
+
+        if stream:
+            return self._chat_stream(headers, body)
+
         response = requests.post(
             self.config.base_url,
             headers=headers,
@@ -168,6 +198,34 @@ class ZhipuClient(BaseModelClient):
         
         data = response.json()
         return data["choices"][0]["message"]["content"]
+    
+    def _chat_stream(self, headers: dict, body: dict) -> Iterator[str]:
+        """智谱AI流式输出"""
+        body["stream"] = True
+        response = requests.post(
+            self.config.base_url,
+            headers=headers,
+            json=body,
+            timeout=60,
+            stream=True
+        )
+        response.raise_for_status()
+        
+        for line in response.iter_lines():
+            if line:
+                line = line.decode('utf-8')
+                if line.startswith('data:'):
+                    data_str = line[5:].strip()
+                    if data_str == '[DONE]':
+                        break
+                    try:
+                        data = json.loads(data_str)
+                        if 'choices' in data and len(data['choices']) > 0:
+                            delta = data['choices'][0].get('delta', {})
+                            if 'content' in delta:
+                                yield delta['content']
+                    except json.JSONDecodeError:
+                        continue
 
 
 class ModelClientFactory:
