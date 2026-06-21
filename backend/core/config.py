@@ -3,10 +3,34 @@
 import os
 from dataclasses import dataclass
 from typing import Optional
+
 from dotenv import load_dotenv
+from pathlib import Path
+
+possible_paths = [
+    Path('D:/edu_ai_agent/.env'),  # 硬编码项目路径
+    Path(__file__).parent.parent.parent / '.env',  # 相对路径
+    Path('.env').absolute(),  # 当前工作目录
+]
+
+
+env_loaded = False
+for env_path in possible_paths:
+    if env_path.exists():
+        load_dotenv(dotenv_path=env_path)
+        env_loaded = True
+        break
+
+if not env_loaded:
+    print("警告: 未找到 .env 文件，将使用系统环境变量")
 
 # 加载环境变量
-load_dotenv()
+# 强制从项目根目录加载 .env
+env_path = Path(__file__).parent.parent.parent / '.env'
+load_dotenv(dotenv_path=env_path)
+
+
+
 
 
 @dataclass
